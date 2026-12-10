@@ -228,18 +228,22 @@ extension Engine {
         } catch {
             return .createFailed("\(error)")
         }
-        let services: TemplateServices = pending.request.slim ? .slimmed : .wallpaperOff
-        do {
-            let arguments: [String]
-            if pending.request.slim {
-                arguments = pending.request.slimArguments
-            } else {
-                guard let wallpaperOff = try builder.wallpaperOffArguments() else {
-                    return .built(device, services: .stock, slimFailure: nil)
-                }
-                arguments = wallpaperOff
+        let services: TemplateServices
+        if pending.request.slim {
+            services = .slimmed(arguments: pending.request.slimArguments)
+        } else {
+            do {
+                guard
+                    let arguments = try builder.wallpaperOffArguments(
+                        runtime: pending.request.runtime, runtimeVersion: pending.record.runtimeVersion)
+                else { return .built(device, services: .stock, slimFailure: nil) }
+                services = .wallpaperOff(arguments: arguments)
+            } catch {
+                return .built(device, services: .wallpaperOff(arguments: []), slimFailure: "\(error)")
             }
-            try builder.slim(udid: device.udid, arguments: arguments)
+        }
+        do {
+            try builder.slim(udid: device.udid, arguments: services.arguments ?? [])
             return .built(device, services: services, slimFailure: nil)
         } catch {
             return .built(device, services: services, slimFailure: "\(error)")
@@ -266,7 +270,12 @@ extension Engine {
             record.status = slimFailure == nil ? "ready" : "slim_failed"
             // Any simslim profile, wallpaper-only included, needs a simslim clone to survive.
             record.slimmed = services != .stock && slimFailure == nil
-            record.wallpaperOnly = services == .wallpaperOff && slimFailure == nil
+            if case .wallpaperOff = services {
+                record.wallpaperOnly = slimFailure == nil
+            } else {
+                record.wallpaperOnly = false
+            }
+            record.slimArguments = slimFailure == nil ? services.arguments : nil
             try registerTemplate(record, now: now)
             if stillPending {
                 var confirmed = pending.intent

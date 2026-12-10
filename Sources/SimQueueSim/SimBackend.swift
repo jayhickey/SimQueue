@@ -31,6 +31,9 @@ public protocol SimBackend: Sendable {
     func shutdownDevice(udid: String) throws
     /// Erases a shut-down owned sim (all content and settings). Per-job `fresh_sim`.
     func eraseDevice(udid: String) throws
+    /// Reapplies a template's simslim service profile to a shut-down owned pool sim, which
+    /// an erase reset to stock. Leaves it shut down.
+    func restoreServiceProfile(udid: String, arguments: [String]) throws
     /// Uninstalls an app from a booted owned sim. Per-job `reset_apps`.
     func uninstallApp(udid: String, bundleID: String) throws
     /// Resets every privacy permission an app has on a booted owned sim, notifications included.
@@ -87,9 +90,9 @@ public protocol TemplateBuilding: Sendable {
     /// Slims the sim with a profile's simslim arguments.
     func slim(udid: String, arguments: [String]) throws
     /// simslim arguments that disable only the wallpaper renderer (PosterBoard), applied to
-    /// templates built without `--slim`. Nil when this host can't slim, so the template
-    /// stays fully stock.
-    func wallpaperOffArguments() throws -> [String]?
+    /// templates built without `--slim`. Nil when this host can't slim or the runtime can't
+    /// keep the override, so the template stays fully stock.
+    func wallpaperOffArguments(runtime: String, runtimeVersion: String) throws -> [String]?
     /// The host's Xcode and runtime versions (read-only).
     func toolVersions() throws -> TemplateToolVersions
     /// What to build when nothing is configured (read-only): the newest available iOS
@@ -149,6 +152,9 @@ extension SimBackend {
     public func bootDevice(udid: String) throws { throw SimBackendError.unsupported("boot sims") }
     public func shutdownDevice(udid: String) throws { throw SimBackendError.unsupported("shut sims down") }
     public func eraseDevice(udid: String) throws { throw SimBackendError.unsupported("erase sims") }
+    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
+        throw SimBackendError.unsupported("restore simslim profiles")
+    }
     public func uninstallApp(udid: String, bundleID: String) throws {
         throw SimBackendError.unsupported("uninstall apps")
     }
@@ -343,6 +349,16 @@ public final class FakeSimBackend: SimBackend, @unchecked Sendable {
     public var appResetFails: Set<String> = []
     /// UDIDs whose erase throws.
     public var eraseFails: Set<String> = []
+    /// UDIDs whose service-profile restore throws.
+    public var restoreFails: Set<String> = []
+
+    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = devices.firstIndex(where: { $0.udid == udid }) else { throw FakeSimError.noSuchDevice(udid) }
+        guard !devices[index].isBooted, !restoreFails.contains(udid) else { throw FakeSimError.slimFailed(udid) }
+        prepCalls.append("restore \(udid) \(arguments.joined(separator: " "))")
+    }
 
     public func eraseDevice(udid: String) throws {
         lock.lock()
@@ -434,7 +450,7 @@ extension FakeSimBackend: TemplateBuilding {
         if slimFails { throw FakeSimError.slimFailed(udid) }
     }
 
-    public func wallpaperOffArguments() throws -> [String]? {
+    public func wallpaperOffArguments(runtime: String, runtimeVersion: String) throws -> [String]? {
         slimWired ? ["--except", "fake-all-but-wallpaper"] : nil
     }
 

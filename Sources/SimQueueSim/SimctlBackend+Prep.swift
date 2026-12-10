@@ -15,6 +15,15 @@ extension SimctlBackend {
         _ = try runner.check("xcrun", ["simctl", "erase", udid], timeoutSeconds: Self.eraseTimeoutSeconds)
     }
 
+    /// `simslim on <udid> --preserve-boot-state <arguments>` on a shut-down pool sim: simslim
+    /// writes the overrides launchd reads at boot, without booting it.
+    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
+        try requireOwnedForPrep(udid)
+        guard simslimCanSlim() else { throw SimctlBackendError.simslimUnsupported("no `on` command in simslim --help") }
+        _ = try runner.check(
+            "simslim", ["on", udid, "--preserve-boot-state"] + arguments, timeoutSeconds: Self.eraseTimeoutSeconds)
+    }
+
     public func uninstallApp(udid: String, bundleID: String) throws {
         try requireOwnedForPrep(udid, bundleID: bundleID)
         _ = try runner.check(

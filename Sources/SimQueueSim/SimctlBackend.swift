@@ -416,10 +416,23 @@ extension SimctlBackend: TemplateBuilding {
     /// Leaves every simslim category enabled except the one holding PosterBoard, and keeps
     /// that category's other daemons (widgets, Live Activities). Read from the installed
     /// simslim's catalog, so categories it adds later stay enabled too.
-    public func wallpaperOffArguments() throws -> [String]? {
-        guard simslimCanSlim() else { return nil }
+    public func wallpaperOffArguments(runtime: String, runtimeVersion: String) throws -> [String]? {
+        guard Self.keepsWallpaperOverride(runtime: runtime, version: runtimeVersion), simslimCanSlim() else {
+            return nil
+        }
         let catalog = try runner.check("simslim", ["profiles", "--json"], timeoutSeconds: timeouts.probe)
         return try Self.wallpaperOffArguments(catalogJSON: catalog)
+    }
+
+    /// Whether a template on this runtime can keep the wallpaper override: PosterBoard is
+    /// iOS's, and simslim persists launchd overrides only from iOS 18.5 (older runtimes
+    /// reject a persistent profile). Unknown versions count as no.
+    public static func keepsWallpaperOverride(runtime: String, version: String) -> Bool {
+        let platform = runtime.split(separator: ".").last?.split(separator: "-").first
+        let parts = version.split(separator: ".").map { Int($0) }
+        guard platform?.lowercased() == "ios", let major = parts.first ?? nil else { return false }
+        let minor = parts.count > 1 ? parts[1] ?? 0 : 0
+        return (major, minor) >= (18, 5)
     }
 
     /// `simslim profiles --json` → `--except <other categories> [--keep <wallpaper's siblings>]`.

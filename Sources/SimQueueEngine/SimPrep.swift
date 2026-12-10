@@ -25,10 +25,14 @@ public struct SimPrepWork: Sendable, Equatable {
 public struct SimPrepTarget: Sendable, Equatable {
     public var udid: String
     public var name: String
+    /// The simslim arguments its template was slimmed with, reapplied after an erase. Nil
+    /// for a stock clone, or one whose template recorded no arguments.
+    public var serviceArguments: [String]?
 
-    public init(udid: String, name: String) {
+    public init(udid: String, name: String, serviceArguments: [String]? = nil) {
         self.udid = udid
         self.name = name
+        self.serviceArguments = serviceArguments
     }
 }
 
@@ -57,8 +61,13 @@ extension Engine {
                 continue
             }
             let lease = Self.poolLeaseID(jobID: jobID)
-            let sims = try store.poolSims().filter { $0.leaseID == lease }.map {
-                SimPrepTarget(udid: $0.udid, name: $0.name)
+            let profiles = Dictionary(
+                try templates().compactMap { entry in entry.record.slimArguments.map { (entry.record.udid, $0) } },
+                uniquingKeysWith: { first, _ in first })
+            let sims = try store.poolSims().filter { $0.leaseID == lease }.map { sim in
+                SimPrepTarget(
+                    udid: sim.udid, name: sim.name,
+                    serviceArguments: sim.cloneMethod == .simslim ? sim.clonedFrom?.udid.flatMap { profiles[$0] } : nil)
             }
             simPrepInFlight.insert(jobID)
             work.append(
@@ -87,7 +96,7 @@ extension Engine {
             }
             do {
                 if work.freshSim {
-                    try erase(target.udid, sims: sims)
+                    try erase(target, sims: sims)
                     outcome.erased = true
                 } else {
                     do {
@@ -104,7 +113,7 @@ extension Engine {
                         outcome.fallbackReason = "\(error)"
                         outcome.appsReset = []
                         outcome.keychainReset = false
-                        try erase(target.udid, sims: sims)
+                        try erase(target, sims: sims)
                         outcome.erased = true
                     }
                 }
@@ -157,11 +166,16 @@ extension Engine {
         }
     }
 
-    /// Shut down, erase, boot: the sim comes back booted and empty.
-    private static func erase(_ udid: String, sims: any SimBackend) throws {
-        try sims.shutdownDevice(udid: udid)
-        try sims.eraseDevice(udid: udid)
-        try sims.bootDevice(udid: udid)
+    /// Shut down, erase, boot: the sim comes back booted and empty. An erase also resets
+    /// simslim's overrides, so a slimmed template's profile is reapplied before the boot; if
+    /// that fails the sim never boots stock, and the failure taints it.
+    private static func erase(_ target: SimPrepTarget, sims: any SimBackend) throws {
+        try sims.shutdownDevice(udid: target.udid)
+        try sims.eraseDevice(udid: target.udid)
+        if let arguments = target.serviceArguments {
+            try sims.restoreServiceProfile(udid: target.udid, arguments: arguments)
+        }
+        try sims.bootDevice(udid: target.udid)
     }
 
     private func recordSimPrep(_ outcome: SimPrepOutcome, jobID: String, now: Double) throws {

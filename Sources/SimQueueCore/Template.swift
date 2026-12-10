@@ -22,11 +22,15 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
     /// Slimmed only to turn wallpaper off (a build without `--slim`); every other service
     /// is stock. Nil for templates recorded before this existed.
     public var wallpaperOnly: Bool?
+    /// The simslim arguments the template was slimmed with. Erasing a clone drops them, so
+    /// erase-based job preparation reapplies them before the clone boots again. Nil for stock
+    /// templates and ones recorded before this existed.
+    public var slimArguments: [String]?
 
     public init(
         project: String, profile: String, name: String, udid: String, deviceType: String, runtime: String,
         xcodeVersion: String, runtimeVersion: String, builtAt: Double, status: String = "ready", slimmed: Bool? = nil,
-        wallpaperOnly: Bool? = nil
+        wallpaperOnly: Bool? = nil, slimArguments: [String]? = nil
     ) {
         self.project = project
         self.profile = profile
@@ -40,11 +44,13 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
         self.status = status
         self.slimmed = slimmed
         self.wallpaperOnly = wallpaperOnly
+        self.slimArguments = slimArguments
     }
 
     enum CodingKeys: String, CodingKey {
         case project, profile, name, udid, runtime, status, slimmed
         case wallpaperOnly = "wallpaper_only"
+        case slimArguments = "slim_arguments"
         case deviceType = "device_type"
         case xcodeVersion = "xcode_version"
         case runtimeVersion = "runtime_version"
@@ -59,12 +65,21 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
 
 /// The simslim service profile a template build applied.
 public enum TemplateServices: Sendable, Equatable {
-    /// No simslim on the host: every service runs, wallpaper included.
+    /// Every service runs, wallpaper included: no simslim, or a runtime that can't keep
+    /// simslim's overrides.
     case stock
     /// Stock except the wallpaper renderer (a build without `--slim`).
-    case wallpaperOff
+    case wallpaperOff(arguments: [String])
     /// The profile's own `--except`/`--keep` arguments (`--slim`).
-    case slimmed
+    case slimmed(arguments: [String])
+
+    /// The `simslim on` arguments, nil for stock.
+    public var arguments: [String]? {
+        switch self {
+        case .stock: nil
+        case .wallpaperOff(let arguments), .slimmed(let arguments): arguments
+        }
+    }
 }
 
 /// The host's Xcode version and installed runtime versions (by runtime identifier).

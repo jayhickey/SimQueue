@@ -25,7 +25,8 @@ final class RealTemplateBuildTests: XCTestCase {
         let foreign = #"{"udid": "11111111-2222-4333-8444-555555555555", "name": "iPhone 16", "state": "Booted"}"#
         return #"""
             {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [\#((templates + [foreign]).joined(separator: ","))]},
-             "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-0", "version": "26.0"}]}
+             "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-0", "version": "26.0"},
+                          {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-3", "version": "18.3"}]}
             """#
     }
 
@@ -104,7 +105,7 @@ final class RealTemplateBuildTests: XCTestCase {
          {"id": "store", "labels": ["com.apple.storekitd"]}]
         """#
 
-    func testStockTemplateBuildWithSimslimTurnsOnlyWallpaperOffAndClonesWithSimslim() throws {
+    func testStockTemplateBuildWithSimslimTurnsOnlyWallpaperOffAndRecordsItsProfile() throws {
         let (daemon, harness) = try daemon(poolMode: "active", simslim: true)
         try harness.respond("simslim-profiles", out: Self.simslimCatalog)
         guard case .template(let built) = try daemon.result(.templateBuild(TemplateBuildParams(project: "demo"))) else {
@@ -119,6 +120,37 @@ final class RealTemplateBuildTests: XCTestCase {
             calls.contains(
                 "simslim on \(template.udid) --preserve-boot-state --except siri,store"
                     + " --keep com.apple.chronod,com.apple.liveactivitiesd,com.apple.navd"), "\(calls)")
+        // Clones of a slimmed record go through simslim clone; erase-based prep reapplies these.
+        XCTAssertEqual(
+            try daemon.engine.templates().first?.record.slimArguments,
+            ["--except", "siri,store", "--keep", "com.apple.chronod,com.apple.liveactivitiesd,com.apple.navd"])
+    }
+
+    /// simslim can't persist overrides before iOS 18.5 and rejects a profile there, so a
+    /// plain build on an older runtime stays stock instead of failing.
+    func testStockTemplateBuildOnARuntimeBefore18_5StaysStockWithSimslimInstalled() throws {
+        let (daemon, harness) = try daemon(poolMode: "active", simslim: true)
+        try harness.respond("simslim-profiles", out: Self.simslimCatalog)
+        guard
+            case .template(let built) = try daemon.result(
+                .templateBuild(TemplateBuildParams(project: "demo", runtime: "iOS-18-3")))
+        else { return XCTFail("no template result") }
+        let template = try XCTUnwrap(built.templates.first)
+        XCTAssertEqual(template.status, "ready")
+        XCTAssertEqual(template.slimmed, false)
+        XCTAssertFalse(
+            try harness.loggedCalls().contains { $0.hasPrefix("simslim on ") || $0.hasPrefix("simslim profiles") })
+    }
+
+    func testOnlyIOS18_5AndLaterKeepTheWallpaperOverride() {
+        for (runtime, version, keeps) in [
+            ("com.apple.CoreSimulator.SimRuntime.iOS-27-0", "27.0", true),
+            ("iOS-18-5", "18.5", true), ("iOS-18-3", "18.3", false), ("iOS-17-5", "17.5", false),
+            ("com.apple.CoreSimulator.SimRuntime.tvOS-26-0", "26.0", false),
+            ("com.apple.CoreSimulator.SimRuntime.xrOS-26-0", "26.0", false), ("iOS-27-0", "", false),
+        ] {
+            XCTAssertEqual(SimctlBackend.keepsWallpaperOverride(runtime: runtime, version: version), keeps, runtime)
+        }
     }
 
     func testStockTemplateBuildFailsLoudlyWhenSimslimCatalogHasNoWallpaperDaemon() throws {
