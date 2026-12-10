@@ -86,6 +86,10 @@ public protocol TemplateBuilding: Sendable {
     var slimSupported: Bool { get }
     /// Slims the sim with a profile's simslim arguments.
     func slim(udid: String, arguments: [String]) throws
+    /// simslim arguments that disable only the wallpaper renderer (PosterBoard), applied to
+    /// templates built without `--slim`. Nil when this host can't slim, so the template
+    /// stays fully stock.
+    func wallpaperOffArguments() throws -> [String]?
     /// The host's Xcode and runtime versions (read-only).
     func toolVersions() throws -> TemplateToolVersions
     /// What to build when nothing is configured (read-only): the newest available iOS
@@ -428,6 +432,10 @@ extension FakeSimBackend: TemplateBuilding {
         defer { lock.unlock() }
         slimCalls.append((udid, arguments))
         if slimFails { throw FakeSimError.slimFailed(udid) }
+    }
+
+    public func wallpaperOffArguments() throws -> [String]? {
+        slimWired ? ["--except", "fake-all-but-wallpaper"] : nil
     }
 
     public func toolVersions() throws -> TemplateToolVersions {

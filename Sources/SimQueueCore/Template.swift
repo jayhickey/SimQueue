@@ -19,10 +19,14 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
     public var status: String
     /// Nil for templates recorded before explicit slimming metadata.
     public var slimmed: Bool?
+    /// Slimmed only to turn wallpaper off (a build without `--slim`); every other service
+    /// is stock. Nil for templates recorded before this existed.
+    public var wallpaperOnly: Bool?
 
     public init(
         project: String, profile: String, name: String, udid: String, deviceType: String, runtime: String,
-        xcodeVersion: String, runtimeVersion: String, builtAt: Double, status: String = "ready", slimmed: Bool? = nil
+        xcodeVersion: String, runtimeVersion: String, builtAt: Double, status: String = "ready", slimmed: Bool? = nil,
+        wallpaperOnly: Bool? = nil
     ) {
         self.project = project
         self.profile = profile
@@ -35,10 +39,12 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
         self.builtAt = builtAt
         self.status = status
         self.slimmed = slimmed
+        self.wallpaperOnly = wallpaperOnly
     }
 
     enum CodingKeys: String, CodingKey {
         case project, profile, name, udid, runtime, status, slimmed
+        case wallpaperOnly = "wallpaper_only"
         case deviceType = "device_type"
         case xcodeVersion = "xcode_version"
         case runtimeVersion = "runtime_version"
@@ -49,6 +55,16 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
     public func isStale(current: TemplateToolVersions) -> Bool {
         current.xcode != xcodeVersion || current.runtimeVersion(for: runtime) != runtimeVersion
     }
+}
+
+/// The simslim service profile a template build applied.
+public enum TemplateServices: Sendable, Equatable {
+    /// No simslim on the host: every service runs, wallpaper included.
+    case stock
+    /// Stock except the wallpaper renderer (a build without `--slim`).
+    case wallpaperOff
+    /// The profile's own `--except`/`--keep` arguments (`--slim`).
+    case slimmed
 }
 
 /// The host's Xcode version and installed runtime versions (by runtime identifier).

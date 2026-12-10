@@ -38,7 +38,8 @@ public struct PendingTemplate: Sendable, Equatable {
 
 public enum TemplateBuildOutcome: Sendable, Equatable {
     case createFailed(String)
-    case built(SimDevice, slimFailure: String?)
+    /// `services` is what slimming applied: the profile (`--slim`), wallpaper off, or nothing.
+    case built(SimDevice, services: TemplateServices, slimFailure: String?)
 }
 
 /// A registered template and its ownership row.
@@ -227,12 +228,21 @@ extension Engine {
         } catch {
             return .createFailed("\(error)")
         }
-        guard pending.request.slim else { return .built(device, slimFailure: nil) }
+        let services: TemplateServices = pending.request.slim ? .slimmed : .wallpaperOff
         do {
-            try builder.slim(udid: device.udid, arguments: pending.request.slimArguments)
-            return .built(device, slimFailure: nil)
+            let arguments: [String]
+            if pending.request.slim {
+                arguments = pending.request.slimArguments
+            } else {
+                guard let wallpaperOff = try builder.wallpaperOffArguments() else {
+                    return .built(device, services: .stock, slimFailure: nil)
+                }
+                arguments = wallpaperOff
+            }
+            try builder.slim(udid: device.udid, arguments: arguments)
+            return .built(device, services: services, slimFailure: nil)
         } catch {
-            return .built(device, slimFailure: "\(error)")
+            return .built(device, services: services, slimFailure: "\(error)")
         }
     }
 
@@ -250,11 +260,13 @@ extension Engine {
             // The sim may exist anyway; then it's an unregistered template (doctor lists it).
             if stillPending { try? store.abandonActionIntent(pending.intent, reason: reason, now: now) }
             throw TemplateError.createFailed(reason)
-        case .built(let device, let slimFailure):
+        case .built(let device, let services, let slimFailure):
             var record = pending.record
             record.udid = device.udid
             record.status = slimFailure == nil ? "ready" : "slim_failed"
-            record.slimmed = pending.request.slim && slimFailure == nil
+            // Any simslim profile, wallpaper-only included, needs a simslim clone to survive.
+            record.slimmed = services != .stock && slimFailure == nil
+            record.wallpaperOnly = services == .wallpaperOff && slimFailure == nil
             try registerTemplate(record, now: now)
             if stillPending {
                 var confirmed = pending.intent

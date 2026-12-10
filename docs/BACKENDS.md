@@ -33,7 +33,7 @@ External-device inventory is queried when a create/boot might act, not on every 
 
 ## Optional simslim
 
-Stock templates and their clones do not require simslim. Install it separately and explicitly request `simq template build --slim` to opt in. Keep it installed while that template is selected: new clones use `simslim clone` to preserve the template’s actual disabled-service profile. A plain `simctl clone` does not preserve that profile. Missing or unsupported tooling fails the operation instead of silently producing a stock clone. Template metadata records successful slimming; clone provenance records how the profile was preserved. Use the [template guide](TEMPLATE.md) for the supported build/selection sequence.
+Stock templates and their clones do not require simslim. Install it separately and explicitly request `simq template build --slim` to opt in. When simslim is installed, a build without `--slim` still disables the wallpaper renderer (PosterBoard) and nothing else, and its clones use `simslim clone` like any slimmed template. Keep it installed while that template is selected: new clones use `simslim clone` to preserve the template’s actual disabled-service profile. A plain `simctl clone` does not preserve that profile. Missing or unsupported tooling fails the operation instead of silently producing a stock clone. Template metadata records successful slimming; clone provenance records how the profile was preserved. Use the [template guide](TEMPLATE.md) for the supported build/selection sequence.
 
 ## Resource readings
 

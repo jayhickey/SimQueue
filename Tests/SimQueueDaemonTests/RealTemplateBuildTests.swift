@@ -95,6 +95,41 @@ final class RealTemplateBuildTests: XCTestCase {
         XCTAssertFalse(try harness.loggedCalls().contains { $0.hasPrefix("simslim ") })
     }
 
+    /// The categories of simslim 0.12's `profiles --json`, trimmed to the fields read.
+    static let simslimCatalog = #"""
+        [{"id": "widgets", "labels": ["com.apple.PosterBoard", "com.apple.chronod", "com.apple.liveactivitiesd", "com.apple.navd"]},
+         {"id": "siri", "labels": ["com.apple.assistantd"]},
+         {"id": "store", "labels": ["com.apple.storekitd"]}]
+        """#
+
+    func testStockTemplateBuildWithSimslimTurnsOnlyWallpaperOffAndClonesWithSimslim() throws {
+        let (daemon, harness) = try daemon(poolMode: "active", simslim: true)
+        try harness.respond("simslim-profiles", out: Self.simslimCatalog)
+        guard case .template(let built) = try daemon.result(.templateBuild(TemplateBuildParams(project: "demo"))) else {
+            return XCTFail("no template result")
+        }
+        let template = try XCTUnwrap(built.templates.first)
+        XCTAssertEqual(template.status, "ready")
+        XCTAssertEqual(template.slimmed, true, "a wallpaper-off template needs simslim clone to keep its profile")
+        XCTAssertEqual(template.wallpaperOnly, true)
+        let calls = try harness.loggedCalls()
+        XCTAssertTrue(
+            calls.contains(
+                "simslim on \(template.udid) --preserve-boot-state --except siri,store"
+                    + " --keep com.apple.chronod,com.apple.liveactivitiesd,com.apple.navd"), "\(calls)")
+    }
+
+    func testStockTemplateBuildFailsLoudlyWhenSimslimCatalogHasNoWallpaperDaemon() throws {
+        let (daemon, harness) = try daemon(poolMode: "active", simslim: true)
+        try harness.respond("simslim-profiles", out: #"[{"id": "siri", "labels": ["com.apple.assistantd"]}]"#)
+        let error = try daemon.protocolError(.templateBuild(TemplateBuildParams(project: "demo")))
+        XCTAssertTrue(error.message.contains("PosterBoard"), error.message)
+        XCTAssertFalse(try harness.loggedCalls().contains { $0.hasPrefix("simslim on ") })
+        let row = try XCTUnwrap(try daemon.engine.templates().first)
+        XCTAssertEqual(row.record.status, "slim_failed")
+        XCTAssertEqual(row.record.slimmed, false)
+    }
+
     func testRefusedUpFrontWithoutSimslim() throws {
         let (daemon, harness) = try daemon(poolMode: "active", simslim: false)
         let error = try daemon.protocolError(.templateBuild(TemplateBuildParams(project: "demo", slim: true)))
