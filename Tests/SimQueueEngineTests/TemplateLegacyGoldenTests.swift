@@ -150,7 +150,7 @@ final class TemplateLegacyGoldenTests: XCTestCase {
         XCTAssertTrue(legacy.detail.hasPrefix("template-pending "))
         legacy.detail = "golden-pending " + legacy.detail.dropFirst("template-pending ".count)
         try store.updateActionIntentDetail(legacy)
-        guard case .built(let device, nil) = Engine.performTemplateBuild(pending, builder: harness.sims) else {
+        guard case .built(let device, _, nil) = Engine.performTemplateBuild(pending, builder: harness.sims) else {
             return XCTFail("create failed")
         }
         let (restarted, _, _) = try harness.startWithActivePool(store: store)
