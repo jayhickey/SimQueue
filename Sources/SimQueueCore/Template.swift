@@ -22,15 +22,11 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
     /// Slimmed only to turn wallpaper off (a build without `--slim`); every other service
     /// is stock. Nil for templates recorded before this existed.
     public var wallpaperOnly: Bool?
-    /// The simslim arguments the template was slimmed with. Erasing a clone drops them, so
-    /// erase-based job preparation reapplies them before the clone boots again. Nil for stock
-    /// templates and ones recorded before this existed.
-    public var slimArguments: [String]?
 
     public init(
         project: String, profile: String, name: String, udid: String, deviceType: String, runtime: String,
         xcodeVersion: String, runtimeVersion: String, builtAt: Double, status: String = "ready", slimmed: Bool? = nil,
-        wallpaperOnly: Bool? = nil, slimArguments: [String]? = nil
+        wallpaperOnly: Bool? = nil
     ) {
         self.project = project
         self.profile = profile
@@ -44,13 +40,11 @@ public struct TemplateRecord: Sendable, Equatable, Codable {
         self.status = status
         self.slimmed = slimmed
         self.wallpaperOnly = wallpaperOnly
-        self.slimArguments = slimArguments
     }
 
     enum CodingKeys: String, CodingKey {
         case project, profile, name, udid, runtime, status, slimmed
         case wallpaperOnly = "wallpaper_only"
-        case slimArguments = "slim_arguments"
         case deviceType = "device_type"
         case xcodeVersion = "xcode_version"
         case runtimeVersion = "runtime_version"

@@ -275,7 +275,6 @@ extension Engine {
             } else {
                 record.wallpaperOnly = false
             }
-            record.slimArguments = slimFailure == nil ? services.arguments : nil
             try registerTemplate(record, now: now)
             if stillPending {
                 var confirmed = pending.intent

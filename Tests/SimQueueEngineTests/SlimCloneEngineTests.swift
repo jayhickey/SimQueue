@@ -12,9 +12,7 @@ final class SlimCloneEngineTests: XCTestCase {
     private let source = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
     private let sourceName = "simq-template-demo-lean-1"
 
-    private func world(slimmed: Bool? = true, slimArguments: [String]? = nil, perPass: Int = 3) throws -> (
-        Harness, JobStore, Engine, SimPoolConfig
-    ) {
+    private func world(slimmed: Bool? = true, perPass: Int = 3) throws -> (Harness, JobStore, Engine, SimPoolConfig) {
         let harness = Harness(
             reliability: ReliabilityConfig(
                 cleanupMode: .enforce, orphanGraceSeconds: 0, maxDestructiveActionsPerPass: perPass))
@@ -27,7 +25,7 @@ final class SlimCloneEngineTests: XCTestCase {
             TemplateRecord(
                 project: "demo", profile: "lean", name: sourceName, udid: source,
                 deviceType: "Phone", runtime: "iOS", xcodeVersion: "Xcode", runtimeVersion: "iOS",
-                builtAt: harness.clock.now(), slimmed: slimmed, slimArguments: slimArguments), now: harness.clock.now())
+                builtAt: harness.clock.now(), slimmed: slimmed), now: harness.clock.now())
         var pool = SimPoolConfig(); pool.maxSims = 3; pool.maxConcurrentBoots = 1; pool.warmMin = 0;
         pool.settle.mode = .off
         engine.pool = pool
@@ -288,26 +286,5 @@ final class SlimCloneEngineTests: XCTestCase {
         XCTAssertEqual(try store.pendingActionIntents().count, 1)
         XCTAssertEqual(report.recyclesPostponed, [old.udid])
         XCTAssertEqual(try engine.poolCapacity().bootsInProgress, 1)
-    }
-
-    /// A fresh_sim job on a simslim clone gets its template's recorded arguments, so the
-    /// erase doesn't bring the clone back stock.
-    func testSimPrepCarriesTheTemplatesSlimArgumentsToItsClones() throws {
-        let (h, store, engine, pool) = try world(slimArguments: ["--except", "store"])
-        let job = try store.submit(
-            JobSubmission(
-                project: "app", priority: 50, submitter: "bot", resources: ResourceRequest(minSims: 1),
-                exclusive: false, retryable: true, command: JobCommand(argv: ["true"], freshSim: true)),
-            now: h.clock.now()
-        ).job
-        for _ in 0..<4 {
-            _ = try engine.poolPass(config: pool)
-            h.clock.advance(by: 10)
-        }
-        XCTAssertEqual(try engine.tick().admitted, [job.id])
-        let work = try XCTUnwrap(try engine.takeSimPrepWork().first)
-        let clone = try XCTUnwrap(try store.poolSims().first { $0.udid == work.sims.first?.udid })
-        XCTAssertEqual(clone.cloneMethod, .simslim)
-        XCTAssertEqual(work.sims.map(\.serviceArguments), [["--except", "store"]])
     }
 }

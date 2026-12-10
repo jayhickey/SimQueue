@@ -120,10 +120,6 @@ final class RealTemplateBuildTests: XCTestCase {
             calls.contains(
                 "simslim on \(template.udid) --preserve-boot-state --except siri,store"
                     + " --keep com.apple.chronod,com.apple.liveactivitiesd,com.apple.navd"), "\(calls)")
-        // Clones of a slimmed record go through simslim clone; erase-based prep reapplies these.
-        XCTAssertEqual(
-            try daemon.engine.templates().first?.record.slimArguments,
-            ["--except", "siri,store", "--keep", "com.apple.chronod,com.apple.liveactivitiesd,com.apple.navd"])
     }
 
     /// simslim can't persist overrides before iOS 18.5 and rejects a profile there, so a

@@ -31,9 +31,6 @@ public protocol SimBackend: Sendable {
     func shutdownDevice(udid: String) throws
     /// Erases a shut-down owned sim (all content and settings). Per-job `fresh_sim`.
     func eraseDevice(udid: String) throws
-    /// Reapplies a template's simslim service profile to a shut-down owned pool sim, which
-    /// an erase reset to stock. Leaves it shut down.
-    func restoreServiceProfile(udid: String, arguments: [String]) throws
     /// Uninstalls an app from a booted owned sim. Per-job `reset_apps`.
     func uninstallApp(udid: String, bundleID: String) throws
     /// Resets every privacy permission an app has on a booted owned sim, notifications included.
@@ -152,9 +149,6 @@ extension SimBackend {
     public func bootDevice(udid: String) throws { throw SimBackendError.unsupported("boot sims") }
     public func shutdownDevice(udid: String) throws { throw SimBackendError.unsupported("shut sims down") }
     public func eraseDevice(udid: String) throws { throw SimBackendError.unsupported("erase sims") }
-    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
-        throw SimBackendError.unsupported("restore simslim profiles")
-    }
     public func uninstallApp(udid: String, bundleID: String) throws {
         throw SimBackendError.unsupported("uninstall apps")
     }
@@ -349,16 +343,6 @@ public final class FakeSimBackend: SimBackend, @unchecked Sendable {
     public var appResetFails: Set<String> = []
     /// UDIDs whose erase throws.
     public var eraseFails: Set<String> = []
-    /// UDIDs whose service-profile restore throws.
-    public var restoreFails: Set<String> = []
-
-    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let index = devices.firstIndex(where: { $0.udid == udid }) else { throw FakeSimError.noSuchDevice(udid) }
-        guard !devices[index].isBooted, !restoreFails.contains(udid) else { throw FakeSimError.slimFailed(udid) }
-        prepCalls.append("restore \(udid) \(arguments.joined(separator: " "))")
-    }
 
     public func eraseDevice(udid: String) throws {
         lock.lock()

@@ -84,9 +84,6 @@ public final class DryRunSimBackend: SimBackend, @unchecked Sendable {
     public func bootDevice(udid: String) throws { throw skip("boot sim \(udid)") }
     public func shutdownDevice(udid: String) throws { throw skip("shut down sim \(udid)") }
     public func eraseDevice(udid: String) throws { throw skip("erase sim \(udid)") }
-    public func restoreServiceProfile(udid: String, arguments: [String]) throws {
-        throw skip("restore simslim profile on \(udid)")
-    }
     public func uninstallApp(udid: String, bundleID: String) throws { throw skip("uninstall \(bundleID) from \(udid)") }
     public func resetAppPrivacy(udid: String, bundleID: String) throws -> NotificationResetRecord? {
         throw skip("reset privacy of \(bundleID) on \(udid)")
