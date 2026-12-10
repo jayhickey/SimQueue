@@ -92,7 +92,9 @@ final class RealTemplateBuildTests: XCTestCase {
         let template = try XCTUnwrap(built.templates.first)
         XCTAssertEqual(template.status, "ready")
         XCTAssertEqual(template.slimmed, false)
-        XCTAssertFalse(try harness.loggedCalls().contains { $0.hasPrefix("simslim ") })
+        XCTAssertEqual(template.wallpaperOnly, false)
+        // Only the `--help` probe that finds simslim missing; nothing is slimmed.
+        XCTAssertEqual(try harness.loggedCalls().filter { $0.hasPrefix("simslim ") }, ["simslim --help"])
     }
 
     /// The categories of simslim 0.12's `profiles --json`, trimmed to the fields read.
