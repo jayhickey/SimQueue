@@ -468,19 +468,19 @@ public enum DoctorBuilder {
                 return (pid, seconds)
             }
             guard !streams.isEmpty else { return DoctorCheck(name: name, level: .ok, detail: "none") }
-            let listed = streams.map { "pid \($0.pid) (\($0.seconds / 3600)h)" }.joined(separator: ", ")
+            let listed = streams.map { "pid \($0.pid) (ppid 1, running \($0.seconds / 3600)h)" }.joined(separator: ", ")
             return DoctorCheck(
                 name: name, level: .warn,
-                detail: "\(listed): `log stream` with launchd as parent for over an hour, possibly orphaned "
-                    + "(xcodebuild uploads leave these behind, and each keeps diagnosticd busy); "
-                    + "if no launchd job of yours runs it, kill it")
+                detail: "\(listed): `log stream` possibly orphaned. xcodebuild uploads leave these behind, and each "
+                    + "keeps diagnosticd busy, but a launchd job may also run one on purpose; verify who owns it "
+                    + "before stopping it")
         #else
             return DoctorCheck(name: name, level: .ok, detail: "not checked: macOS only")
         #endif
     }
 
     /// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds. Nil when it doesn't parse or a field is out
-    /// of range.
+    /// of range. macOS prints exactly one hour as `60:00` and exactly one day as `24:00:00`.
     public static func elapsedSeconds<S: StringProtocol>(_ etime: S) -> Int? {
         let dayParts = etime.split(separator: "-", omittingEmptySubsequences: false)
         guard (1...2).contains(dayParts.count), let clock = dayParts.last else { return nil }
@@ -492,7 +492,7 @@ public enum DoctorBuilder {
         }
         let units = clock.split(separator: ":", omittingEmptySubsequences: false)
         guard (2...3).contains(units.count) else { return nil }
-        guard let minutes = number(units[units.count - 2], below: 60),
+        guard let minutes = number(units[units.count - 2], below: units.count == 2 ? 61 : 60),
             let seconds = number(units[units.count - 1], below: 60)
         else { return nil }
         var hours = 0

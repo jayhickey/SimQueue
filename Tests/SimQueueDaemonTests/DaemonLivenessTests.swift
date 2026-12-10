@@ -226,7 +226,12 @@ final class DaemonLivenessTests: XCTestCase {
         let unavailable = DoctorBuilder.runtimeChecks(paths: daemon.paths, daemonPID: nil) { _ in
             throw ToolError.timedOut(command: "ps", seconds: 2)
         }
-        for name in ["daemon_threads", "daemon_zombies", "orphaned_log_streams"] {
+        #if canImport(Darwin)
+            let failingChecks = ["daemon_threads", "daemon_zombies", "orphaned_log_streams"]
+        #else
+            let failingChecks = ["daemon_threads", "daemon_zombies"]  // orphaned_log_streams is macOS only
+        #endif
+        for name in failingChecks {
             XCTAssertEqual(unavailable.first { $0.name == name }?.level, .warn)
             XCTAssertTrue(unavailable.first { $0.name == name }?.detail.contains("unavailable") == true)
         }
@@ -242,7 +247,7 @@ final class DaemonLivenessTests: XCTestCase {
             let listing = """
                 36258     1    10:26:31 \(xcode)
                 36692     1 01-10:25:59 \(xcode)
-                36700     1    01:00:00 /usr/bin/log stream --style compact
+                36700     1       60:00 /usr/bin/log stream --style compact
                 40001     1       59:59 /usr/bin/log stream --style compact
                 40002     1    02:00:00 /usr/bin/log streaming --style compact
                 40003     1     01::30 /usr/bin/log stream
@@ -254,8 +259,14 @@ final class DaemonLivenessTests: XCTestCase {
                 return listing
             }
             XCTAssertEqual(check.level, .warn)
-            XCTAssertTrue(check.detail.hasPrefix("pid 36258 (10h), pid 36692 (34h), pid 36700 (1h): "), check.detail)
+            XCTAssertTrue(
+                check.detail.hasPrefix(
+                    "pid 36258 (ppid 1, running 10h), pid 36692 (ppid 1, running 34h), pid 36700 (ppid 1, running 1h): "
+                ),
+                check.detail)
             XCTAssertTrue(check.detail.contains("possibly orphaned"), check.detail)
+            XCTAssertTrue(check.detail.contains("verify who owns it before stopping it"), check.detail)
+            XCTAssertFalse(check.detail.contains("kill"), check.detail)
             XCTAssertEqual(
                 DoctorBuilder.orphanedLogStreams { _ in "57588 57585 11-03:43:21 /usr/bin/log stream" }.level, .ok)
         #endif
@@ -263,10 +274,13 @@ final class DaemonLivenessTests: XCTestCase {
 
     func testElapsedTimeParsingRejectsMalformedAndOutOfRangeFields() {
         XCTAssertEqual(DoctorBuilder.elapsedSeconds("02:03"), 123)
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("60:00"), 3600, "macOS ps at exactly one hour")
         XCTAssertEqual(DoctorBuilder.elapsedSeconds("01:00:00"), 3600)
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("24:00:00"), 86_400, "macOS ps at exactly one day")
         XCTAssertEqual(DoctorBuilder.elapsedSeconds("11-03:43:21"), 963_801)
         for bad in [
-            "garbage", "01::30", ":30", "1-02:03", "61:00", "1-24:00:00", "99999999999999999999-00:00:00", "-01:02",
+            "garbage", "01::30", ":30", "1-02:03", "61:00", "01:60:00", "1-24:00:00", "99999999999999999999-00:00:00",
+            "-01:02",
             "١٢:٠٠",
         ] {
             XCTAssertNil(DoctorBuilder.elapsedSeconds(bad), bad)
