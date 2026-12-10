@@ -222,12 +222,68 @@ final class DaemonLivenessTests: XCTestCase {
         XCTAssertEqual(checks.first { $0.name == "socket_round_trip" }?.level, .ok)
         XCTAssertEqual(checks.first { $0.name == "daemon_threads" }?.detail, "3 threads for pid 1")
         XCTAssertEqual(checks.first { $0.name == "daemon_zombies" }?.detail, "1 zombie children for pid 1")
+        XCTAssertEqual(checks.first { $0.name == "orphaned_log_streams" }?.level, .ok)
         let unavailable = DoctorBuilder.runtimeChecks(paths: daemon.paths, daemonPID: nil) { _ in
             throw ToolError.timedOut(command: "ps", seconds: 2)
         }
-        for name in ["daemon_threads", "daemon_zombies"] {
+        #if canImport(Darwin)
+            let failingChecks = ["daemon_threads", "daemon_zombies", "orphaned_log_streams"]
+        #else
+            let failingChecks = ["daemon_threads", "daemon_zombies"]  // orphaned_log_streams is macOS only
+        #endif
+        for name in failingChecks {
             XCTAssertEqual(unavailable.first { $0.name == name }?.level, .warn)
             XCTAssertTrue(unavailable.first { $0.name == name }?.detail.contains("unavailable") == true)
+        }
+    }
+
+    /// The two streams Xcode's upload service orphaned on 2026-12-09 ran for 10 hours.
+    func testDoctorWarnsAboutLogStreamsOrphanedForOverAnHour() throws {
+        #if !canImport(Darwin)
+            throw XCTSkip("ppid 1 means launchd only on macOS")
+        #else
+            let xcode =
+                #"/usr/bin/log stream --predicate process contains "Xcode" and subsystem == "com.apple.network" --debug"#
+            let listing = """
+                36258     1    10:26:31 \(xcode)
+                36692     1 01-10:25:59 \(xcode)
+                36700     1       60:00 /usr/bin/log stream --style compact
+                40001     1       59:59 /usr/bin/log stream --style compact
+                40002     1    02:00:00 /usr/bin/log streaming --style compact
+                40003     1     01::30 /usr/bin/log stream
+                57588 57585 11-03:43:21 /usr/bin/log stream --style compact --predicate process == "remotepairingd"
+                61620     1 03:00:38    /opt/homebrew/bin/ffmpeg -i rtsp://camera
+                """
+            let check = DoctorBuilder.orphanedLogStreams { arguments in
+                XCTAssertEqual(arguments, ["-axo", "pid=,ppid=,etime=,command="])
+                return listing
+            }
+            XCTAssertEqual(check.level, .warn)
+            XCTAssertTrue(
+                check.detail.hasPrefix(
+                    "pid 36258 (ppid 1, running 10h), pid 36692 (ppid 1, running 34h), pid 36700 (ppid 1, running 1h): "
+                ),
+                check.detail)
+            XCTAssertTrue(check.detail.contains("possibly orphaned"), check.detail)
+            XCTAssertTrue(check.detail.contains("verify who owns it before stopping it"), check.detail)
+            XCTAssertFalse(check.detail.contains("kill"), check.detail)
+            XCTAssertEqual(
+                DoctorBuilder.orphanedLogStreams { _ in "57588 57585 11-03:43:21 /usr/bin/log stream" }.level, .ok)
+        #endif
+    }
+
+    func testElapsedTimeParsingRejectsMalformedAndOutOfRangeFields() {
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("02:03"), 123)
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("60:00"), 3600, "macOS ps at exactly one hour")
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("01:00:00"), 3600)
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("24:00:00"), 86_400, "macOS ps at exactly one day")
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("11-03:43:21"), 963_801)
+        for bad in [
+            "garbage", "01::30", ":30", "1-02:03", "61:00", "01:60:00", "1-24:00:00", "99999999999999999999-00:00:00",
+            "-01:02",
+            "١٢:٠٠",
+        ] {
+            XCTAssertNil(DoctorBuilder.elapsedSeconds(bad), bad)
         }
     }
 }

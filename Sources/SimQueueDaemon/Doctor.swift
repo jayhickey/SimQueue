@@ -380,7 +380,7 @@ public enum DoctorBuilder {
         paths: SimQueuePaths, daemonPID: Int32?,
         processOutput: ([String]) throws -> String = { try ToolRunner().check("ps", $0, timeoutSeconds: 2) }
     ) -> [DoctorCheck] {
-        var checks: [DoctorCheck] = []
+        var checks = [orphanedLogStreams(processOutput: processOutput)]
         var pid = daemonPID
         if pid == nil, let store = try? JobStore(readOnlyPath: paths.databasePath),
             let row = try? store.database.query("SELECT pid FROM daemon_lease WHERE singleton = 1;").first,
@@ -437,6 +437,75 @@ public enum DoctorBuilder {
             }
         }
         return checks
+    }
+
+    /// How long a `log stream` parented by launchd may run before doctor warns about it.
+    static let orphanedLogStreamSeconds = 3600
+
+    /// `log stream` processes whose parent is launchd (ppid 1) and that have run for at least
+    /// an hour: possibly orphaned. Xcode's upload service leaves two behind after every
+    /// `xcodebuild -exportArchive` upload (launchd SIGKILLs the service when xcodebuild
+    /// exits, and its streams outlive it), and a debug-level stream keeps diagnosticd busy for
+    /// as long as it runs. A launchd job can also run `log stream` on purpose, so the warning
+    /// asks for an ownership check. Report-only: SimQueue never kills processes it didn't
+    /// start. macOS only; ppid 1 means something else elsewhere.
+    public static func orphanedLogStreams(processOutput: ([String]) throws -> String) -> DoctorCheck {
+        let name = "orphaned_log_streams"
+        #if canImport(Darwin)
+            let listing: String
+            do {
+                listing = try processOutput(["-axo", "pid=,ppid=,etime=,command="])
+            } catch {
+                return DoctorCheck(name: name, level: .warn, detail: "unavailable: \(error)")
+            }
+            let streams = listing.split(separator: "\n").compactMap { line -> (pid: Int32, seconds: Int)? in
+                let fields = line.split(maxSplits: 3, whereSeparator: { $0.isWhitespace })
+                guard fields.count == 4, let pid = Int32(fields[0]), fields[1] == "1",
+                    let seconds = elapsedSeconds(fields[2]), seconds >= orphanedLogStreamSeconds
+                else { return nil }
+                let words = fields[3].split(whereSeparator: { $0.isWhitespace })
+                guard words.count >= 2, words[0] == "/usr/bin/log", words[1] == "stream" else { return nil }
+                return (pid, seconds)
+            }
+            guard !streams.isEmpty else { return DoctorCheck(name: name, level: .ok, detail: "none") }
+            let listed = streams.map { "pid \($0.pid) (ppid 1, running \($0.seconds / 3600)h)" }.joined(separator: ", ")
+            return DoctorCheck(
+                name: name, level: .warn,
+                detail: "\(listed): `log stream` possibly orphaned. xcodebuild uploads leave these behind, and each "
+                    + "keeps diagnosticd busy, but a launchd job may also run one on purpose; verify who owns it "
+                    + "before stopping it")
+        #else
+            return DoctorCheck(name: name, level: .ok, detail: "not checked: macOS only")
+        #endif
+    }
+
+    /// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds. Nil when it doesn't parse or a field is out
+    /// of range. macOS prints exactly one hour as `60:00` and exactly one day as `24:00:00`.
+    public static func elapsedSeconds<S: StringProtocol>(_ etime: S) -> Int? {
+        let dayParts = etime.split(separator: "-", omittingEmptySubsequences: false)
+        guard (1...2).contains(dayParts.count), let clock = dayParts.last else { return nil }
+        func number<T: StringProtocol>(_ text: T, below limit: Int) -> Int? {
+            guard !text.isEmpty, text.count <= 6, text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber),
+                let value = Int(text), value < limit
+            else { return nil }
+            return value
+        }
+        let units = clock.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(units.count) else { return nil }
+        guard let minutes = number(units[units.count - 2], below: units.count == 2 ? 61 : 60),
+            let seconds = number(units[units.count - 1], below: 60)
+        else { return nil }
+        var hours = 0
+        if units.count == 3 {
+            guard let value = number(units[0], below: dayParts.count == 2 ? 24 : 1_000_000) else { return nil }
+            hours = value
+        }
+        var days = 0
+        if dayParts.count == 2 {
+            guard units.count == 3, let value = number(dayParts[0], below: 1_000_000) else { return nil }
+            days = value
+        }
+        return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
     }
 
     public static func offline(paths: SimQueuePaths, now: Double) throws -> DoctorReport {
