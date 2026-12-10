@@ -380,7 +380,7 @@ public enum DoctorBuilder {
         paths: SimQueuePaths, daemonPID: Int32?,
         processOutput: ([String]) throws -> String = { try ToolRunner().check("ps", $0, timeoutSeconds: 2) }
     ) -> [DoctorCheck] {
-        var checks: [DoctorCheck] = []
+        var checks = [orphanedLogStreams(processOutput: processOutput)]
         var pid = daemonPID
         if pid == nil, let store = try? JobStore(readOnlyPath: paths.databasePath),
             let row = try? store.database.query("SELECT pid FROM daemon_lease WHERE singleton = 1;").first,
@@ -437,6 +437,50 @@ public enum DoctorBuilder {
             }
         }
         return checks
+    }
+
+    /// How long an orphaned `log stream` may run before doctor warns about it.
+    static let orphanedLogStreamSeconds = 3600
+
+    /// `log stream` processes reparented to launchd (ppid 1) and running for over an hour.
+    /// Nothing reads them, and one at debug level keeps diagnosticd busy for as long as it
+    /// runs. Xcode's upload service leaves two behind after every `xcodebuild
+    /// -exportArchive` upload: launchd SIGKILLs the service when xcodebuild exits, and
+    /// its streams outlive it. Report-only: SimQueue never kills processes it didn't start.
+    public static func orphanedLogStreams(processOutput: ([String]) throws -> String) -> DoctorCheck {
+        let name = "orphaned_log_streams"
+        let listing: String
+        do {
+            listing = try processOutput(["-axo", "pid=,ppid=,etime=,command="])
+        } catch {
+            return DoctorCheck(name: name, level: .warn, detail: "unavailable: \(error)")
+        }
+        let orphans = listing.split(separator: "\n").compactMap { line -> (pid: Int32, seconds: Int)? in
+            let fields = line.split(maxSplits: 3, whereSeparator: { $0.isWhitespace })
+            guard fields.count == 4, let pid = Int32(fields[0]), fields[1] == "1",
+                let seconds = elapsedSeconds(fields[2]), seconds >= orphanedLogStreamSeconds,
+                fields[3].hasPrefix("/usr/bin/log stream")
+            else { return nil }
+            return (pid, seconds)
+        }
+        guard !orphans.isEmpty else { return DoctorCheck(name: name, level: .ok, detail: "none") }
+        let listed = orphans.map { "pid \($0.pid) (\($0.seconds / 3600)h)" }.joined(separator: ", ")
+        return DoctorCheck(
+            name: name, level: .warn,
+            detail: "\(listed): `log stream` reparented to launchd keeps diagnosticd busy; kill it if nothing reads it "
+                + "(xcodebuild uploads leave these behind)")
+    }
+
+    /// `ps` etime, `[[dd-]hh:]mm:ss`, in seconds. Nil when it doesn't parse.
+    public static func elapsedSeconds<S: StringProtocol>(_ etime: S) -> Int? {
+        let dayParts = etime.split(separator: "-")
+        guard dayParts.count <= 2, let clock = dayParts.last else { return nil }
+        let days = dayParts.count == 2 ? Int(dayParts[0]) : 0
+        let units = clock.split(separator: ":").compactMap { Int($0) }
+        guard let days, (2...3).contains(units.count), units.count == clock.split(separator: ":").count else {
+            return nil
+        }
+        return units.reduce(0) { $0 * 60 + $1 } + days * 86_400
     }
 
     public static func offline(paths: SimQueuePaths, now: Double) throws -> DoctorReport {

@@ -222,12 +222,36 @@ final class DaemonLivenessTests: XCTestCase {
         XCTAssertEqual(checks.first { $0.name == "socket_round_trip" }?.level, .ok)
         XCTAssertEqual(checks.first { $0.name == "daemon_threads" }?.detail, "3 threads for pid 1")
         XCTAssertEqual(checks.first { $0.name == "daemon_zombies" }?.detail, "1 zombie children for pid 1")
+        XCTAssertEqual(checks.first { $0.name == "orphaned_log_streams" }?.level, .ok)
         let unavailable = DoctorBuilder.runtimeChecks(paths: daemon.paths, daemonPID: nil) { _ in
             throw ToolError.timedOut(command: "ps", seconds: 2)
         }
-        for name in ["daemon_threads", "daemon_zombies"] {
+        for name in ["daemon_threads", "daemon_zombies", "orphaned_log_streams"] {
             XCTAssertEqual(unavailable.first { $0.name == name }?.level, .warn)
             XCTAssertTrue(unavailable.first { $0.name == name }?.detail.contains("unavailable") == true)
         }
+    }
+
+    /// The two streams Xcode's upload service orphaned on 2026-12-09 ran for 10 hours.
+    func testDoctorWarnsAboutLogStreamsOrphanedForOverAnHour() {
+        let xcode =
+            #"/usr/bin/log stream --predicate process contains "Xcode" and subsystem == "com.apple.network" --debug"#
+        let listing = """
+            36258     1    10:26:31 \(xcode)
+            36692     1 01-10:25:59 \(xcode)
+            40001     1       59:59 /usr/bin/log stream --style compact
+            57588 57585 11-03:43:21 /usr/bin/log stream --style compact --predicate process == "remotepairingd"
+            61620     1 03:00:38    /opt/homebrew/bin/ffmpeg -i rtsp://camera
+            """
+        let check = DoctorBuilder.orphanedLogStreams { arguments in
+            XCTAssertEqual(arguments, ["-axo", "pid=,ppid=,etime=,command="])
+            return listing
+        }
+        XCTAssertEqual(check.level, .warn)
+        XCTAssertTrue(check.detail.hasPrefix("pid 36258 (10h), pid 36692 (34h): "), check.detail)
+        XCTAssertEqual(
+            DoctorBuilder.orphanedLogStreams { _ in "57588 57585 11-03:43:21 /usr/bin/log stream" }.level, .ok)
+        XCTAssertNil(DoctorBuilder.elapsedSeconds("garbage"))
+        XCTAssertEqual(DoctorBuilder.elapsedSeconds("02:03"), 123)
     }
 }

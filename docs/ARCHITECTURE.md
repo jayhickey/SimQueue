@@ -162,6 +162,12 @@ and `daemon_zombies`. When the socket fails, it inspects the persisted daemon PI
 these process counts are a diagnostic snapshot, not proof that a stale PID is still the
 original daemon.
 
+`orphaned_log_streams` warns about `log stream` processes that have been reparented to
+launchd (ppid 1) and running for over an hour. Nothing reads them, and a debug-level
+stream keeps `diagnosticd` busy. Xcode's upload service leaves two behind after each
+`xcodebuild -exportArchive` upload. Doctor only reports them; SimQueue never kills
+processes it didn't start.
+
 
 There is no historical stats/top view, external alert delivery or webhooks. Clock, resource, simulator, process and filesystem interfaces are injectable so deterministic tests can exercise timeouts, crashes and interleavings. Fakes establish those contracts; they do not establish real simulator throughput or a clean installation.
 
