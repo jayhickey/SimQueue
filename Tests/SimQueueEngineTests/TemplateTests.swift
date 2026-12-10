@@ -424,7 +424,7 @@ final class TemplateTests: XCTestCase {
         let (harness, store, engine) = try start()
         let pending = try engine.beginTemplateBuild(request(), versions: harness.sims.versions)
         XCTAssertEqual(try store.pendingActionIntents().count, 1, "write-ahead: the intent comes first")
-        guard case .built(let device, nil) = Engine.performTemplateBuild(pending, builder: harness.sims) else {
+        guard case .built(let device, _, nil) = Engine.performTemplateBuild(pending, builder: harness.sims) else {
             return XCTFail("create failed")
         }
         // SIGKILL here: the sim exists, no template row. The next daemon recovers it.

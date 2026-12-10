@@ -327,9 +327,10 @@ public final class SimctlBackend: SimBackend, @unchecked Sendable {
 
 // MARK: - Template building
 
-/// A template is `simctl create` plus `simslim on <udid> --preserve-boot-state <profile args>`
-/// (slims it, boots it slim once, returns it to shutdown) only when explicitly requested.
-/// Stock templates do not require simslim. Only `simq-template-` sims are touched.
+/// A template is `simctl create` plus `simslim on <udid> --preserve-boot-state <args>` (slims
+/// it, boots it slim once, returns it to shutdown): the profile's args with `--slim`, otherwise
+/// just wallpaper off. Without simslim a template stays fully stock. Only `simq-template-`
+/// sims are touched.
 extension SimctlBackend: TemplateBuilding {
     public func createBaseDevice(name: String, deviceType: String, runtime: String) throws -> SimDevice {
         guard naming.owns(name), naming.isTemplate(name) else { throw SimctlBackendError.outsideNamespace(name) }
@@ -406,6 +407,47 @@ extension SimctlBackend: TemplateBuilding {
             try? shutdownDevice(udid: udid)
             throw error
         }
+    }
+
+    /// The wallpaper daemon simslim manages. Its poster extensions compile shaders on every
+    /// boot and can saturate a shared host, so no SimQueue template boots with it.
+    public static let wallpaperDaemon = "com.apple.PosterBoard"
+
+    /// Leaves every simslim category enabled except the one holding PosterBoard, and keeps
+    /// that category's other daemons (widgets, Live Activities). Read from the installed
+    /// simslim's catalog, so categories it adds later stay enabled too.
+    public func wallpaperOffArguments(runtime: String, runtimeVersion: String) throws -> [String]? {
+        guard Self.keepsWallpaperOverride(runtime: runtime, version: runtimeVersion), simslimCanSlim() else {
+            return nil
+        }
+        let catalog = try runner.check("simslim", ["profiles", "--json"], timeoutSeconds: timeouts.probe)
+        return try Self.wallpaperOffArguments(catalogJSON: catalog)
+    }
+
+    /// Whether a template on this runtime can keep the wallpaper override: PosterBoard is
+    /// iOS's, and simslim persists launchd overrides only from iOS 18.5 (older runtimes
+    /// reject a persistent profile). Unknown versions count as no.
+    public static func keepsWallpaperOverride(runtime: String, version: String) -> Bool {
+        let platform = runtime.split(separator: ".").last?.split(separator: "-").first
+        let parts = version.split(separator: ".").map { Int($0) }
+        guard platform?.lowercased() == "ios", let major = parts.first ?? nil else { return false }
+        let minor = parts.count > 1 ? parts[1] ?? 0 : 0
+        return (major, minor) >= (18, 5)
+    }
+
+    /// `simslim profiles --json` → `--except <other categories> [--keep <wallpaper's siblings>]`.
+    public static func wallpaperOffArguments(catalogJSON: String) throws -> [String] {
+        struct Category: Decodable {
+            var id: String
+            var labels: [String]
+        }
+        guard let categories = try? JSONDecoder().decode([Category].self, from: Data(catalogJSON.utf8)),
+            let wallpaper = categories.first(where: { $0.labels.contains(wallpaperDaemon) })
+        else { throw SimctlBackendError.unparseable("simslim profiles --json: no category lists \(wallpaperDaemon)") }
+        var arguments = ["--except", categories.map(\.id).filter { $0 != wallpaper.id }.joined(separator: ",")]
+        let siblings = wallpaper.labels.filter { $0 != wallpaperDaemon }
+        if !siblings.isEmpty { arguments += ["--keep", siblings.joined(separator: ",")] }
+        return arguments
     }
 
     public func toolVersions() throws -> TemplateToolVersions {

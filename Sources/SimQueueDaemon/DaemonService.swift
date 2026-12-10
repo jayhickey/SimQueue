@@ -572,7 +572,7 @@ public final class DaemonService: @unchecked Sendable {
                 project: record.project, profile: record.profile, name: record.name, udid: record.udid,
                 deviceType: record.deviceType, runtime: record.runtime, xcodeVersion: record.xcodeVersion,
                 runtimeVersion: record.runtimeVersion, builtAt: record.builtAt, status: record.status,
-                stale: entry.stale, slimmed: record.slimmed)
+                stale: entry.stale, slimmed: record.slimmed, wallpaperOnly: record.wallpaperOnly)
         }
     }
 

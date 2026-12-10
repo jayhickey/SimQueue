@@ -188,11 +188,13 @@ public struct TemplateInfo: Sendable, Equatable, Codable {
     /// The host's Xcode or runtime version changed since it was built. Nil: unknown.
     public var stale: Bool?
     public var slimmed: Bool?
+    /// Slimmed only to turn wallpaper off; otherwise stock.
+    public var wallpaperOnly: Bool?
 
     public init(
         project: String, profile: String, name: String, udid: String, deviceType: String, runtime: String,
         xcodeVersion: String, runtimeVersion: String, builtAt: Double, status: String, stale: Bool?,
-        slimmed: Bool? = nil
+        slimmed: Bool? = nil, wallpaperOnly: Bool? = nil
     ) {
         self.project = project
         self.profile = profile
@@ -206,10 +208,12 @@ public struct TemplateInfo: Sendable, Equatable, Codable {
         self.status = status
         self.stale = stale
         self.slimmed = slimmed
+        self.wallpaperOnly = wallpaperOnly
     }
 
     enum CodingKeys: String, CodingKey {
         case project, profile, name, udid, runtime, status, stale, slimmed
+        case wallpaperOnly = "wallpaper_only"
         case deviceType = "device_type"
         case xcodeVersion = "xcode_version"
         case runtimeVersion = "runtime_version"

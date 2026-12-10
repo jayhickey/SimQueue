@@ -11,6 +11,8 @@ simq template build host
 simq template list
 ```
 
+Without `--slim`, on iOS 18.5 and later, an installed simslim still turns the wallpaper renderer (PosterBoard) off: its poster extensions compile shaders on every boot and can saturate a shared host. Every other service, widgets and Live Activities included, stays stock, and `simq template list` shows `stock, wallpaper off`. Without simslim, or on an older runtime (simslim can't keep overrides there), the template is fully stock.
+
 `host` identifies the candidate, not a routing rule. Building can take a few minutes and does not activate the result. Wait for `ready`, then copy its UDID into the existing `config.json`:
 
 ```json

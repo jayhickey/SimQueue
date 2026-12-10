@@ -98,6 +98,7 @@ extension DryRunSimBackend: TemplateBuilding {
         throw skip("create template \(name) (\(deviceType), \(runtime))")
     }
     public func slim(udid: String, arguments: [String]) throws { throw skip("slim template \(udid)") }
+    public func wallpaperOffArguments(runtime: String, runtimeVersion: String) throws -> [String]? { nil }
     public func toolVersions() throws -> TemplateToolVersions {
         guard let builder = base as? TemplateBuilding else { throw SimBackendError.unsupported("build templates") }
         return try builder.toolVersions()

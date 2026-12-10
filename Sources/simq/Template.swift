@@ -24,7 +24,9 @@ func printTemplates(_ result: TemplateResult, json: Bool) throws {
     if json { return try printJSON(result) }
     if result.templates.isEmpty { print("no templates") }
     for template in result.templates {
-        let slimming = template.slimmed.map { $0 ? "  slimmed" : "  stock" } ?? ""
+        let slimming =
+            template.wallpaperOnly == true
+            ? "  stock, wallpaper off" : template.slimmed.map { $0 ? "  slimmed" : "  stock" } ?? ""
         let stale = template.stale.map { $0 ? "  STALE" : "" } ?? "  (staleness unknown)"
         print(
             "\(template.name)  \(template.udid)  \(template.status)  \(template.deviceType) \(template.runtime)"
@@ -41,7 +43,9 @@ struct TemplateBuild: ParsableCommand {
             The positional label identifies a candidate; it does not route project jobs.
             Building does not activate it. Explicitly set simctl.template to its UDID and
             restart after draining. A different active template is refused while incompatible
-            pool clones remain. --slim opts in to separately installed simslim.
+            pool clones remain. --slim opts in to separately installed simslim. Without --slim,
+            an installed simslim still turns wallpaper (PosterBoard) off; every other service
+            stays stock.
             """)
     @OptionGroup var connection: Connection
     @Argument(help: "Project name (candidate identification only).") var project: String
