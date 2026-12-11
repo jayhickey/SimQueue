@@ -150,16 +150,17 @@ extension Engine {
     /// the available memory and charged again here, so a job can drop out of demand and
     /// the handed-off sim be shut down and booted again later: one extra boot, never an
     /// over-commit.
-    public func poolDemand(availableMemoryBytes: UInt64? = nil) throws -> Int {
+    public func poolDemand(availableMemoryBytes: UInt64? = nil, maxSims: Int? = nil) throws -> Int {
         let reserve = scheduler.config.reserveBytes
+        let capacity = max(0, maxSims ?? pool?.maxSims ?? scheduler.config.maxRunningSims)
         return try store.queuedJobs().reduce(0) { total, job in
             let resources = job.resources
+            guard resources.minSims <= capacity else { return total }
             if let available = availableMemoryBytes {
                 let needed = resources.memoryCost(
                     sims: resources.minSims, minimum: scheduler.config.minimumJobMemoryBytes)
                 guard available >= reserve, available - reserve >= needed else { return total }
             }
-            let capacity = max(0, pool?.maxSims ?? scheduler.config.maxRunningSims)
             return total + min(max(0, resources.minSims), max(0, capacity - total))
         }
     }
@@ -303,7 +304,7 @@ extension Engine {
         refreshDefaultTemplate()
         try requireCompatiblePoolTemplate()
         try recoverPressureShutdowns(hostWork: hostWork)
-        let targetTemplate = try nextDemandedTemplate()
+        let targetTemplate = try nextDemandedTemplate(maxSims: config.maxSims)
         let clonePlan = try planForTemplate(targetTemplate)
         let noTemplate = environment.sims.templateCloneSource != nil && clonePlan.source == nil
         let unreadyTemplate = try templates().first {
@@ -313,7 +314,8 @@ extension Engine {
         var host = try host ?? (hostCall { try self.environment.probe.sample(now: now) })
         let capacity = max(0, config.maxSims)
         let baseDemand = min(
-            capacity, max(0, try demand ?? poolDemand(availableMemoryBytes: host.availableMemoryBytes)))
+            capacity,
+            max(0, try demand ?? poolDemand(availableMemoryBytes: host.availableMemoryBytes, maxSims: config.maxSims)))
         let demand = baseDemand + min(max(0, extraDemand), capacity - baseDemand)
         // Legacy plain/unknown clones of a slim source are never leased again. Keep
         // existing leases valid for release/drain, then recycle through normal policy.
@@ -353,7 +355,8 @@ extension Engine {
             selectedConfig.maxSims = max(0, config.maxSims - other.count)
             selectedConfig.maxConcurrentBoots = max(0, config.maxConcurrentBoots - other.filter(\.holdsBootSlot).count)
             let selectedDemand =
-                try templateDemand(targetTemplate, availableMemoryBytes: host.availableMemoryBytes)
+                try templateDemand(
+                    targetTemplate, availableMemoryBytes: host.availableMemoryBytes, maxSims: config.maxSims)
                 + (targetTemplate == defaultHostTemplate ? extraDemand : 0)
             let selectedInput = SimPoolInput(
                 sims: matching, demand: demand == 0 ? 0 : selectedDemand,
@@ -1021,18 +1024,19 @@ extension Engine {
     /// skipping templates whose clones keep failing so their waiters don't hold everyone
     /// else's (a blocked template is re-checked read-only by `settlePoolBlocks`). When every
     /// waiter's template is blocked, the highest-ranked one is attempted as before.
-    func nextDemandedTemplate() throws -> String? {
+    func nextDemandedTemplate(maxSims: Int? = nil) throws -> String? {
         guard !hostTemplates.isEmpty else { return nil }
         // Keep that waiter's ready capacity intact until admission; preparing a later
         // profile must not recycle its clone.
-        let templates = try simWaiters().map { $0.command?.template ?? defaultHostTemplate }
+        let templates = try simWaiters(maxSims: maxSims).map { $0.command?.template ?? defaultHostTemplate }
         return templates.first { poolBlocks[PoolBlock.key($0)] == nil } ?? templates.first ?? defaultHostTemplate
     }
 
-    /// Queued jobs that need a simulator, highest-ranked first.
-    func simWaiters() throws -> [Job] {
-        scheduler.config.priority.order(try store.queuedJobs(), now: environment.clock.now())
-            .filter { $0.resources.needsSims }
+    /// Queued jobs that need a simulator and can fit the pool's `maxSims`, highest-ranked first.
+    func simWaiters(maxSims: Int? = nil) throws -> [Job] {
+        let capacity = max(0, maxSims ?? pool?.maxSims ?? scheduler.config.maxRunningSims)
+        return scheduler.config.priority.order(try store.queuedJobs(), now: environment.clock.now())
+            .filter { $0.resources.needsSims && $0.resources.minSims <= capacity }
     }
 
     /// Runs the backend's read-only clone preflight for `template`. A failure is recorded
@@ -1147,8 +1151,11 @@ extension Engine {
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
-    func templateDemand(_ name: String?, availableMemoryBytes: UInt64) throws -> Int {
-        try store.queuedJobs().filter { ($0.command?.template ?? defaultHostTemplate) == name }.reduce(0) {
+    func templateDemand(_ name: String?, availableMemoryBytes: UInt64, maxSims: Int? = nil) throws -> Int {
+        let capacity = max(0, maxSims ?? pool?.maxSims ?? scheduler.config.maxRunningSims)
+        return try store.queuedJobs().filter {
+            ($0.command?.template ?? defaultHostTemplate) == name && $0.resources.minSims <= capacity
+        }.reduce(0) {
             total, job in
             let cost = job.resources.memoryCost(
                 sims: job.resources.minSims, minimum: scheduler.config.minimumJobMemoryBytes)

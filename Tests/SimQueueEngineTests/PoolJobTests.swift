@@ -273,4 +273,32 @@ final class PoolJobTests: XCTestCase {
         _ = try harness.submit(store, resources: ResourceRequest(minSims: 1, memoryBytes: 2 * ByteSize.gibibyte))
         XCTAssertEqual(try engine.poolPass(config: config).actions, [.create], "a job that fits drives the pool")
     }
+
+    /// A queued job whose `minSims` exceeds `pool.max_sims` cannot run at the current pool
+    /// size: it must not boot a simulator, must report `never_fits`, and must not reserve
+    /// capacity ahead of lower-priority jobs that do fit.
+    func testJobExceedingPoolMaxSimsNeverFitsAndDoesNotBlockOrBoot() throws {
+        let harness = Harness()
+        let store = try JobStore(path: ":memory:", maxQueuedPerSubmitterPerProject: 0)
+        let (engine, config) = try startWithOneSim(harness, store: store)
+        let twoSim = try harness.submit(store, priority: 100, resources: ResourceRequest(minSims: 2))
+        XCTAssertEqual(try engine.poolDemand(), 0)
+        XCTAssertEqual(try engine.poolPass(config: config).actions, [], "no create for a job exceeding pool.max_sims")
+        let blocked = try engine.tick()
+        XCTAssertTrue(blocked.admitted.isEmpty)
+        XCTAssertNil(blocked.plan.reservedFor)
+        let reasons = blocked.plan.waiting.first { $0.jobID == twoSim.id }?.reasons ?? []
+        XCTAssertEqual(reasons.map(\.code), ["never_fits"])
+        XCTAssertTrue(reasons.first?.summary.contains("pool.max_sims is 1") == true)
+
+        let oneSim = try harness.submit(store, priority: 50, resources: ResourceRequest(minSims: 1))
+        XCTAssertEqual(try engine.poolDemand(), 1)
+        _ = try engine.poolPass(config: config)
+        _ = try engine.poolPass(config: config)
+        harness.clock.advance(by: 10)
+        _ = try engine.poolPass(config: config)
+        let tick = try engine.tick()
+        XCTAssertEqual(tick.admitted, [oneSim.id], "lower-priority 1-sim job is admitted past an unrunnable 2-sim job")
+        XCTAssertEqual(tick.plan.waiting.first { $0.jobID == twoSim.id }?.reasons.map(\.code), ["never_fits"])
+    }
 }

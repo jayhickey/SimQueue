@@ -597,6 +597,7 @@ public final class Engine {
         )
         input.physicalDevices = devices
         input.restartBreaker = restartBreaker
+        input.poolMaxSims = pool?.maxSims
         input.poolBlocks = pool == nil ? [:] : poolBlocks
         let plan = scheduler.plan(input)
         if plan.loadThrottled != loadThrottled {
