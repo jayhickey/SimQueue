@@ -252,4 +252,32 @@ final class NamedTemplateTests: XCTestCase {
         XCTAssertTrue(tick.admitted.isEmpty)
         XCTAssertTrue(tick.plan.waiting.first?.reasons.contains { $0.code == "pool_warming" } == true)
     }
+
+    /// A queued 2-sim job for another template in a `max_sims = 1` pool cannot run, so it
+    /// must not evict an idle warm clone of a different template or block a 1-sim job.
+    func testJobExceedingPoolMaxSimsDoesNotRecycleWarmOtherTemplate() throws {
+        let (harness, store, engine, config) = try blockedPool(maxSims: 1)
+        let ready = try readyPhotosClone(engine, store, config)
+        XCTAssertEqual(ready.clonedFrom?.udid, "camera")
+
+        var duoCommand = JobCommand(argv: ["true"])
+        duoCommand.template = "duo"
+        let twoSim = try store.submit(
+            JobSubmission(
+                project: "app", priority: 100, submitter: "test",
+                resources: ResourceRequest(minSims: 2), command: duoCommand),
+            now: harness.clock.now()
+        ).job
+
+        let pass = try engine.poolPass(config: config)
+        XCTAssertEqual(pass.actions, [], "unrunnable 2-sim job must not recycle the warm photos clone")
+        XCTAssertEqual(try store.poolSims().map(\.udid), [ready.udid])
+
+        harness.clock.advance(by: 1)
+        let photos = try submit(store, harness, template: "photos", priority: 50)
+        let tick = try engine.tick()
+        XCTAssertEqual(tick.admitted, [photos.id])
+        XCTAssertEqual(try engine.poolSimUDIDs(jobID: photos.id), [ready.udid])
+        XCTAssertEqual(tick.plan.waiting.first { $0.jobID == twoSim.id }?.reasons.map(\.code), ["never_fits"])
+    }
 }

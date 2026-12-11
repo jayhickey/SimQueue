@@ -23,6 +23,9 @@ public struct SchedulerInput: Sendable {
     public var storageFailure: String?
     public var cleanupJobIDs: Set<String>
     public var physicalDevices: [PhysicalDeviceInfo] = []
+    /// The pool's configured `max_sims` limit when the simulator pool is active. Jobs whose
+    /// `minSims` exceeds this cannot run and hold no reservation.
+    public var poolMaxSims: Int? = nil
     /// The pool's current failures to prepare a sim, by `PoolBlock.key`. Waiters for a
     /// blocked template name it instead of `poolWarming` and hold no reservation, so jobs
     /// for other templates are admitted meanwhile.
@@ -361,6 +364,14 @@ public struct Scheduler: Sendable {
             Allocation, AllocationFailure
         >
     {
+        if let poolMax = state.poolMaxSims, job.resources.minSims > poolMax {
+            return .failure(
+                AllocationFailure(reasons: [
+                    .neverFits(
+                        detail: "needs \(job.resources.minSims) sims; pool.max_sims is \(poolMax)")
+                ])
+            )
+        }
         if job.resources.minSims > config.maxRunningSims {
             return .failure(
                 AllocationFailure(reasons: [
@@ -376,9 +387,10 @@ public struct Scheduler: Sendable {
                 ])
             )
         }
+        let simLimit = state.poolMaxSims.map { min(config.maxRunningSims, $0) } ?? config.maxRunningSims
         var minimumFailure: [WaitReason] = []
         for count in stride(
-            from: min(job.resources.maxSims, config.maxRunningSims), through: job.resources.minSims, by: -1)
+            from: min(job.resources.maxSims, simLimit), through: job.resources.minSims, by: -1)
         {
             let attempt = tryAllocate(
                 job, sims: count, state: state, bootReason: bootReason)
@@ -456,6 +468,7 @@ public struct Scheduler: Sendable {
 struct CapacityState {
     var availableMemory: UInt64
     var allowNewBoots: Bool
+    var poolMaxSims: Int?
     var idleRunning: Int
     var idleParked: Int
     var runningTotal: Int
@@ -472,6 +485,7 @@ struct CapacityState {
     init(input: SchedulerInput, settleSeconds: Double = 0, minimumMemory: UInt64 = 512 * ByteSize.mebibyte) {
         availableMemory = input.host.availableMemoryBytes
         allowNewBoots = input.allowNewBoots
+        poolMaxSims = input.poolMaxSims
         idleRunning = input.pool.idleRunning
         idleParked = input.pool.idleParked
         runningTotal = input.pool.runningTotal
